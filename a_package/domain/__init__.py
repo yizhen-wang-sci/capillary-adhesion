@@ -14,3 +14,4 @@ from .optimizer import (
     SubspaceLbfgs,
 )
 from .quadrature import CentroidQuadrature, NodalQuadrature, Quadrature, ThreePtQuadrature
+from .switch import AlgebraicSwitch, ArctangentSwitch, CubicSwitch, ExponentialSwitch, Switch
