@@ -6,7 +6,7 @@ from NuMPI import MPI
 
 from a_package.domain import Grid, ProjectedLbfgs, field_component_ax, field_sub_pt_ax
 from a_package.model.contact import ElasticContact, RigidContact
-from a_package.model.equilibrium import formulate_constant_volume_gap_problem
+from a_package.model.equilibrium import formulate_constant_descent_elastic_problem
 
 show_me_plot = False
 
@@ -51,7 +51,7 @@ def build_elastic_contact(nb_grid_pts):
     grid.decompose([1, MPI.COMM_WORLD.Get_size()], (1, 1), communicator=MPI.COMM_WORLD)
     flat = grid.get_local(np.zeros(grid.nb_domain_grid_pts))
     contact = ElasticContact(grid, ELASTIC_PARAMS, flat, flat, communicator=MPI.COMM_WORLD)
-    contact.set_mean_separation(SEPARATION)
+    contact.set_ref_separation(SEPARATION)
     return grid, contact
 
 
@@ -121,10 +121,10 @@ def test_pressure_under_a_sphere_is_hertzian():
     sphere = r_squared / (2 * radius)
     flat = np.zeros_like(sphere)
     contact = ElasticContact(grid, ELASTIC_PARAMS, sphere, flat, communicator=MPI.COMM_WORLD)
-    contact.set_mean_separation(-0.08)
+    contact.set_ref_separation(-0.08)
 
-    problem = formulate_constant_volume_gap_problem(contact)
-    x0 = np.full(sphere.shape, contact.get_gap_origin_volume() / DOMAIN_LENGTH**2)
+    problem = formulate_constant_descent_elastic_problem(contact, descent=0.0)
+    x0 = np.full(sphere.shape, contact.get_gap_ref_volume() / DOMAIN_LENGTH**2)
     solver = ProjectedLbfgs(max_inner_iter=1000, tol_gradient=1e-8)
     result = solver.solve_minimisation(problem, x0)
     assert result["success"]
@@ -143,7 +143,7 @@ def test_pressure_under_a_sphere_is_hertzian():
         import matplotlib.pyplot as plt
 
         # ruff: noqa: RUF059
-        disp = contact.get_gap_origin() - contact.get_gap()
+        disp = contact.get_gap_ref() - contact.get_gap()
         fig, ax = plt.subplots()
         ax.plot(disp[nb_grid_pts // 2])
         ax.set_title("Displacement")
