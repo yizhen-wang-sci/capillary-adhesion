@@ -91,54 +91,82 @@ def formulate_constant_pressure_phase_problem(
     return Problem(**args)
 
 
-def formulate_constant_separation_elastic_problem(elastic: ElasticContact):
-    """Minimise energy(x) at the mean separation, x being the gap or the displacement.
+def formulate_constant_descent_elastic_problem(elastic: ElasticContact, descent: float, mean_deformation: float = 0.0):
+    """Minimise energy(x) subject to mean gap closure(x) == descent + mean_deformation.
 
     Args:
-        elastic: The physics model providing the energy and its Jacobian w.r.t. x,
-            with its mean separation already set.
+        elastic: The physics model providing the energy, the gap volume and their Jacobians
+            w.r.t. x, with its reference separation already set.
+        descent: Descent of the upper surface from the reference configuration, positive
+            downwards.
+        mean_deformation: Mean displacement of the elastic surface, positive upwards, 0.0 by
+            default.
 
     Returns:
-        An adapted problem the optimizer can handle.
+        An adapted problem the optimizer can handle, whose dual variable is the mean traction.
     """
-    return Problem(
-        get_x=elastic.get_x,
-        set_x=elastic.set_x,
-        get_f=elastic.get_energy,
-        get_f_Dx=elastic.get_energy_jacobian,
-        x_lb=elastic.x_lb,
-        x_ub=elastic.x_ub,
-        communicator=elastic.communicator,
-    )
-
-
-def formulate_constant_volume_elastic_problem(elastic: ElasticContact):
-    """Minimise energy(x) subject to gap_volume(x) == gap_origin_volume, x the gap or displacement.
-
-    Args:
-        elastic: The physics model providing the energy and its Jacobian w.r.t. x,
-            with its mean separation already set.
-
-    Returns:
-        An adapted problem the optimizer can handle, whose dual variable is the mean pressure.
-    """
-    # Exploit the linearity in the displaced volume Jacobian
+    mean_gap_closure = descent + mean_deformation
+    gap_volume = elastic.get_gap_ref_volume() - mean_gap_closure * elastic.domain_area
+    # Exploit the linearity in the gap volume Jacobian
     return Problem(
         get_x=elastic.get_x,
         set_x=elastic.set_x,
         get_f=elastic.get_energy,
         get_f_Dx=elastic.get_energy_jacobian,
         A=elastic.get_gap_volume_jacobian().ravel(),
-        b=elastic.get_gap_origin_volume() - elastic.get_gap_volume_intercept(),
+        b=gap_volume - elastic.get_gap_volume_intercept(),
         x_lb=elastic.x_lb,
         x_ub=elastic.x_ub,
         communicator=elastic.communicator,
     )
 
 
-# Former names
-formulate_constant_separation_gap_problem = formulate_constant_separation_elastic_problem
-formulate_constant_volume_gap_problem = formulate_constant_volume_elastic_problem
+def extract_load_in_constant_descent_solution(result: OptimizerResult):
+    """Read the load out of a solved constant-descent problem.
+
+    Args:
+        result: From solving a problem built by `formulate_constant_descent_elastic_problem`.
+
+    Returns:
+        The load, the mean pressure pushing the surfaces together, compressive positive.
+    """
+    return -result["dual"]
+
+
+def formulate_constant_load_elastic_problem(elastic: ElasticContact, load: float):
+    """Minimise energy(x) - load * integral of gap closure(x).
+
+    Args:
+        elastic: The physics model providing the energy, the gap volume and their Jacobians
+            w.r.t. x, with its reference separation already set.
+        load: The mean pressure pushing the surfaces together, compressive positive.
+
+    Returns:
+        An adapted problem the optimizer can handle.
+
+    Raises:
+        ValueError: If `load` is not positive.
+    """
+    if not load > 0:
+        raise ValueError(f"The load must be positive, got {load}.")
+
+    def total_potential():
+        """Elastic energy plus the work done against the load, up to a constant."""
+        return elastic.get_energy() + load * elastic.get_gap_volume()
+
+    def total_potential_jacobian():
+        """Derivative of `total_potential` with respect to x."""
+        return elastic.get_energy_jacobian() + load * elastic.get_gap_volume_jacobian()
+
+    return Problem(
+        get_x=elastic.get_x,
+        set_x=elastic.set_x,
+        get_f=total_potential,
+        get_f_Dx=total_potential_jacobian,
+        x_lb=elastic.x_lb,
+        x_ub=elastic.x_ub,
+        communicator=elastic.communicator,
+    )
 
 
 def formulate_constant_load_gap_coupling_constant_pressure_phase_problem(
@@ -150,7 +178,7 @@ def formulate_constant_load_gap_coupling_constant_pressure_phase_problem(
         capillary: The physics model providing the energy, the liquid volume and their Jacobians
             w.r.t. both phase field and gap.
         elastic: The physics model providing the energy, the gap volume and their Jacobians w.r.t.
-            gap, with its mean separation already set.
+            gap, with its reference separation already set.
         surface_tension: The surface tension, scaling the capillary energy into elastic units.
         pressure: The capillary pressure to hold constant, in units of the surface tension.
         load: The mean pressure pushing the surfaces together, compressive positive.
