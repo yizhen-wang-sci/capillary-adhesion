@@ -211,6 +211,39 @@ class Optimizer(Protocol):
         raise NotImplementedError
 
 
+class IterateRecorder:
+    """A callback that hands every `every`-th iterate, with its index, to a caller's `save`."""
+
+    def __init__(self, save: Callable[[int, np.ndarray], None], every: int = 1, start: int = 0):
+        """Set the receiver, the stride and the index of the first call.
+
+        Args:
+            save: The caller's own method for storing the iterate, given its index and a copy of
+                the iterate as the optimizer passes it. Any parallel handling is the caller's.
+            every: Stride between saved calls.
+            start: Index of the first call.
+
+        Raises:
+            ValueError: If `every` is less than 1.
+        """
+        if every < 1:
+            raise ValueError(f"every must be at least 1, got {every}")
+        self._save = save
+        self._every = every
+        self._start = start
+        self._n_call = 0
+
+    def __call__(self, x: np.ndarray) -> None:
+        """Save `x` if this call falls on the stride.
+
+        Args:
+            x: The current iterate.
+        """
+        if self._n_call % self._every == 0:
+            self._save(self._start + self._n_call, np.array(x, copy=True))
+        self._n_call += 1
+
+
 class ProjectedLbfgs(Optimizer):
     """Hands a linear equality constraint and box bounds to NuMPI to enforce natively."""
 
