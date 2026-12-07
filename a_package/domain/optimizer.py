@@ -383,3 +383,97 @@ class BoundedLbfgs(Optimizer):
         return OptimizerResult(
             x=result["x"].reshape(init_shape), success=result["success"], message=result["message"], nit=result["nit"]
         )
+
+
+class SubspaceLbfgs(Optimizer):
+    """Hands box bounds, and a linear equality constraint if given, to NuMPI's subspace L-BFGS."""
+
+    def __init__(
+        self, max_inner_iter: int = 1000, tol_gradient: float = 1e-6, tol_step: float = 0.0, tol_energy: float = 0.0
+    ):
+        """Set the iteration limit and the three convergence tolerances.
+
+        Args:
+            max_inner_iter: Iteration limit handed to NuMPI.
+            tol_gradient: Tolerance on the infinity norm of the projected gradient over the free
+                entries.
+            tol_step: Tolerance on the infinity norm of a quasi-Newton step. Zero disables it.
+            tol_energy: Tolerance on the relative change of the objective in a step. Zero
+                disables it.
+        """
+        self.max_inner_iter = max_inner_iter
+        self.tol_gradient = tol_gradient
+        self.tol_step = tol_step
+        self.tol_energy = tol_energy
+
+    def solve_minimisation(self, problem: Problem, x0: np.ndarray, callback=None, **kwargs) -> OptimizerResult:
+        """Minimise the objective subject to bounds and, if given, a linear equality constraint.
+
+        Args:
+            problem: The problem to solve.
+            x0: Initial guess. Its shape is restored on the returned x.
+            callback: Called once per accepted step by NuMPI.
+            **kwargs: To match the `Optimizer` interface.
+
+        Returns:
+            The result of the minimisation, carrying `dual`, the multiplier of the linear
+            constraint, when the problem has one.
+
+        Raises:
+            TypeError: If the problem carries a general equality constraint.
+        """
+        if problem.has_equality_constraints:
+            raise TypeError("SubspaceLbfgs does not support general equality constraints")
+
+        linear_constraint = None
+        if problem.has_linear_constraints:
+            linear_constraint = NuMPI.Optimization.LinearConstraint(
+                problem.A, problem.b, NuMPI.Tools.Reduction(problem.communicator)
+            )
+
+        def compute_f_and_f_Dx(x):
+            problem.set_x(x)
+            return problem.get_f(), problem.get_f_Dx()
+
+        bounds_lo = None
+        bounds_hi = None
+        if problem.has_bounds:
+            bounds_lo = problem.x_lb
+            bounds_hi = problem.x_ub
+
+        zero_mask = None
+        if problem.has_zeros:
+            zero_mask = problem.is_zero
+
+        init_shape = x0.shape
+        result = NuMPI.Optimization.l_bfgs_subspace(
+            compute_f_and_f_Dx,
+            x0.ravel(),
+            jac=True,
+            bounds_lo=bounds_lo,
+            bounds_hi=bounds_hi,
+            zero_mask=zero_mask,
+            linear_constraint=linear_constraint,
+            gtol=self.tol_gradient,
+            ftol=self.tol_energy,
+            xtol=self.tol_step,
+            maxiter=self.max_inner_iter,
+            comm=problem.communicator,
+            callback=callback,
+        )
+        optimizer_result = OptimizerResult(
+            x=result["x"].reshape(init_shape),
+            success=result["success"],
+            message=result["message"],
+            fun=result["fun"],
+            nit=result["nit"],
+        )
+        if linear_constraint is not None:
+            x = np.ravel(result["x"])
+            is_interior = (x > (-np.inf if bounds_lo is None else bounds_lo)) & (
+                x < (np.inf if bounds_hi is None else bounds_hi)
+            )
+            if zero_mask is not None:
+                is_interior &= ~zero_mask
+            optimizer_result["dual"] = linear_constraint.multiplier(np.ravel(result["jac"]), mask=is_interior)
+        return optimizer_result
