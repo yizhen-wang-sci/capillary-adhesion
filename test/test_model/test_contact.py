@@ -112,22 +112,26 @@ def test_jacobian_is_the_gradient_of_its_quantity(elastic_contact, small_steps, 
 
 
 def test_pressure_under_a_sphere_is_hertzian():
+    """The pressure profile under a sphere follows Hertzian.
+
+    Note: the sphere geometry is approximated by a paraboloid (leading term in binomial series).
+    """
     nb_grid_pts = 256
     radius = 8.0
     grid = Grid([nb_grid_pts, nb_grid_pts], [DOMAIN_LENGTH, DOMAIN_LENGTH])
     grid.decompose([1, MPI.COMM_WORLD.Get_size()], (1, 1), communicator=MPI.COMM_WORLD)
     x, y = grid.form_spatial_mesh()
     r_squared = grid.get_local((x - 0.5 * DOMAIN_LENGTH) ** 2 + (y - 0.5 * DOMAIN_LENGTH) ** 2)
-    sphere = r_squared / (2 * radius)
-    flat = np.zeros_like(sphere)
-    contact = ElasticContact(grid, ELASTIC_PARAMS, sphere, flat, communicator=MPI.COMM_WORLD)
-    contact.set_ref_separation(-0.08)
+    indentor = r_squared / (2 * radius)
+    flat = np.zeros_like(indentor)
+    contact = ElasticContact(grid, ELASTIC_PARAMS, indentor, flat, communicator=MPI.COMM_WORLD)
+    contact.set_ref_separation(0)
 
-    problem = formulate_constant_descent_elastic_problem(contact, descent=0.0)
-    x0 = np.full(sphere.shape, contact.get_gap_ref_volume() / DOMAIN_LENGTH**2)
+    problem = formulate_constant_descent_elastic_problem(contact, 0.1)
+    x0 = np.zeros(indentor.shape)
     solver = ProjectedLbfgs(max_inner_iter=1000, tol_gradient=1e-8)
     result = solver.solve_minimisation(problem, x0)
-    assert result["success"]
+    print(result)
 
     # Get pressure
     contact.set_gap(result["x"])
@@ -156,4 +160,5 @@ def test_pressure_under_a_sphere_is_hertzian():
         ax.set_title("Pressure")
         plt.show()
 
+    assert result["success"]
     np.testing.assert_allclose(pressure, hertz_pressure, atol=3e-3)
