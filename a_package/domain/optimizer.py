@@ -476,9 +476,9 @@ class SubspaceLbfgs(Optimizer):
         )
         if linear_constraint is not None:
             x = np.ravel(result["x"])
-            is_interior = (x > (-np.inf if bounds_lo is None else bounds_lo)) & (
-                x < (np.inf if bounds_hi is None else bounds_hi)
-            )
+            lo = -np.inf if bounds_lo is None else np.ravel(bounds_lo)
+            hi = np.inf if bounds_hi is None else np.ravel(bounds_hi)
+            is_interior = (x > lo) & (x < hi)
             if zero_mask is not None:
                 is_interior &= ~zero_mask
             optimizer_result["dual"] = linear_constraint.multiplier(np.ravel(result["jac"]), mask=is_interior)
